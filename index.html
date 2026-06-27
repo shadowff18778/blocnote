@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="fr" class="antialiased">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+    <title>Notes Pro</title>
+    
+    <!-- Tailwind pour le layout rapide -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Configuration Tailwind pour correspondre aux couleurs iOS -->
+    <script>
+        tailwind.config = {
+            darkMode: 'media',
+            theme: {
+                extend: {
+                    colors: {
+                        ios: {
+                            bg: { light: '#f2f2f7', dark: '#000000' },
+                            card: { light: '#ffffff', dark: '#1c1c1e' },
+                            text: { light: '#000000', dark: '#ffffff' },
+                            subtext: { light: '#8e8e93', dark: '#98989d' },
+                            blue: '#007aff',
+                            red: '#ff3b30',
+                            border: { light: 'rgba(60, 60, 67, 0.29)', dark: 'rgba(84, 84, 88, 0.65)' },
+                            glass: { light: 'rgba(255, 255, 255, 0.75)', dark: 'rgba(28, 28, 30, 0.75)' }
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"Segoe UI"', 'Roboto', 'sans-serif'],
+                        rounded: ['ui-rounded', 'SF Pro Rounded', 'system-ui', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Icônes Apple-like -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        :root {
+            /* Physique iOS (Overshoot) */
+            --spring-bouncy: cubic-bezier(0.34, 1.56, 0.64, 1);
+            --spring-smooth: cubic-bezier(0.32, 0.72, 0, 1);
+            --spring-snappy: cubic-bezier(0.2, 0, 0, 1);
+            
+            /* Durées */
+            --t-fast: 0.2s;
+            --t-normal: 0.4s;
+            --t-slow: 0.6s;
+
+            /* Safe areas pour encoche iPhone */
+            --sat: env(safe-area-inset-top);
+            --sab: env(safe-area-inset-bottom);
+        }
+
+        * {
+            -webkit-tap-highlight-color: transparent;
+            box-sizing: border-box;
+        }
+
+        body {
+            overscroll-behavior-y: none; /* Empêche le pull-to-refresh natif */
+            user-select: none; /* Empêche la sélection de texte sauf où on veut */
+            -webkit-user-select: none;
+            -webkit-touch-callout: none; /* Empêche le menu contextuel natif */
+            background-color: theme('colors.ios.bg.light');
+            color: theme('colors.ios.text.light');
+            overflow: hidden; /* Tout le scroll sera géré en interne */
+        }
+
+        @media (prefers-color-scheme: dark) {
+            body {
+                background-color: theme('colors.ios.bg.dark');
+                color: theme('colors.ios.text.dark');
+            }
+        }
+
+        .glass-panel {
+            background-color: theme('colors.ios.glass.light');
+            backdrop-filter: blur(40px) saturate(200%);
+            -webkit-backdrop-filter: blur(40px) saturate(200%);
+            border-bottom: 0.5px solid theme('colors.ios.border.light');
+        }
+
+        @media (prefers-color-scheme: dark) {
+            .glass-panel {
+                background-color: theme('colors.ios.glass.dark');
+                border-bottom: 0.5px solid theme('colors.ios.border.dark');
+            }
+        }
+
+        .active-scale {
+            transition: transform var(--t-fast) var(--spring-snappy), opacity var(--t-fast) ease;
+        }
+        .active-scale:active {
+            transform: scale(0.96);
+            opacity: 0.7;
+            transition-duration: 0.05s;
+        }
+
+        .view-container {
+            position: absolute;
+            inset: 0;
+            width: 100vw;
+            height: 100dvh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            will-change: transform, opacity, filter;
+            transition: transform var(--t-normal) var(--spring-smooth), 
+                        opacity var(--t-normal) ease,
+                        filter var(--t-normal) ease;
+        }
+
+        /* Vue liste : recule et devient floue quand l'éditeur s'ouvre */
+        #list-view.bg-scaled {
+            transform: scale(0.92) translateY(-2%);
+            opacity: 0.6;
+            filter: blur(8px);
+            border-radius: 20px;
+            pointer-events: none;
+        }
+
+        /* Vue éditeur : arrive du bas */
+        #editor-view {
+            transform: translateY(100%);
+            z-index: 50;
+            background-color: theme('colors.ios.bg.light');
+            box-shadow: 0 -20px 40px rgba(0,0,0,0.1);
+        }
+        @media (prefers-color-scheme: dark) {
+            #editor-view { background-color: theme('colors.ios.bg.dark'); box-shadow: 0 -20px 40px rgba(0,0,0,0.5); }
+        }
+
+        #editor-view.active {
+            transform: translateY(0);
+        }
+
+        .scroll-area {
+            flex: 1;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            padding-bottom: calc(100px + var(--sab));
+        }
+        
+        .scroll-area::-webkit-scrollbar { display: none; } /* Cache la scrollbar */
+
+        .note-item-container {
+            position: relative;
+            overflow: hidden;
+            border-bottom: 0.5px solid theme('colors.ios.border.light');
+            background: theme('colors.ios.card.light');
+        }
+        @media (prefers-color-scheme: dark) {
+            .note-item-container {
+                border-bottom: 0.5px solid theme('colors.ios.border.dark');
+                background: theme('colors.ios.card.dark');
+            }
+        }
+        .note-item-container:last-child { border-bottom: none; }
+
+        /* Le conteneur du bouton supprimer (caché derrière la note) */
+        .delete-action-bg {
+            position: absolute;
+            right: 0;
+            top: 0;
+            bottom: 0;
+            background-color: theme('colors.ios.red');
+            width: 100%;
+            display: flex;
+            justify-content: flex-end;
+            align-items: center;
+            padding-right: 20px;
+            color: white;
+            z-index: 1;
+        }
+
+        /* La note elle-même, qui va glisser par dessus l'arrière-plan */
+        .note-content-surface {
+            position: relative;
+            z-index: 2;
+            background: inherit;
+            transition: transform 0s; /* Modifié dynamiquement par JS */
+            will-change: transform;
+            padding: 12px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        /* Animation d'apparition des notes dans la liste */
+        @keyframes slideInUp {
+            from { opacity: 0; transform: translateY(20px) scale(0.95); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .animate-enter {
+            animation: slideInUp var(--t-normal) var(--spring-bouncy) forwards;
+            opacity: 0;
+        }
+
+        textarea, input[type="text"] {
+            appearance: none;
+            -webkit-appearance: none;
+            border: none;
+            background: transparent;
+            outline: none;
+            box-shadow: none;
+            user-select: text;
+            -webkit-user-select: text;
+            color: inherit;
+        }
+        textarea::placeholder, input::placeholder {
+            color: theme('colors.ios.subtext.light');
+        }
+        @media (prefers-color-scheme: dark) {
+            textarea::placeholder, input::placeholder { color: theme('colors.ios.subtext.dark'); }
+        }
+
+        /* Conteneur principal de la liste avec bords arrondis (iOS Style) */
+        .notes-list-wrapper {
+            margin: 16px;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="list-view" class="view-container bg-ios-bg-light dark:bg-ios-bg-dark z-10 transition-transform duration-500 origin-top">
+        
+        <!-- En-tête Glassmorphism avec recherche -->
+        <header class="glass-panel z-20 sticky top-0 px-4 pb-3" style="padding-top: calc(16px + var(--sat));">
+            <div class="flex justify-between items-center mb-4">
+                <h1 class="text-3xl font-bold tracking-tight">Notes</h1>
+                <button class="active-scale text-ios-blue rounded-full p-1 bg-ios-blue/10 dark:bg-ios-blue/20">
+                    <i data-lucide="more-horizontal" class="w-6 h-6"></i>
+                </button>
+            </div>
+            
+            <div class="relative group">
+                <i data-lucide="search" class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-ios-subtext-light dark:text-ios-subtext-dark transition-colors group-focus-within:text-ios-blue"></i>
+                <input type="text" id="search-input" placeholder="Rechercher" 
+                       class="w-full bg-black/5 dark:bg-white/10 rounded-xl py-2 pl-10 pr-4 text-[17px] focus:ring-2 focus:ring-ios-blue/50 transition-all active-scale">
+            </div>
+        </header>
+
+        <!-- Zone défilante des notes -->
+        <main class="scroll-area relative">
+            <div id="folder-title" class="px-6 pt-6 pb-2 text-[22px] font-semibold text-ios-text-light dark:text-ios-text-dark">
+                Toutes les notes
+            </div>
+            
+            <div class="notes-list-wrapper bg-ios-card-light dark:bg-ios-card-dark" id="notes-container">
+                <!-- Les notes seront injectées ici par JavaScript -->
+            </div>
+            
+            <!-- État vide -->
+            <div id="empty-state" class="hidden flex-col items-center justify-center mt-20 opacity-50">
+                <i data-lucide="file-edit" class="w-16 h-16 mb-4"></i>
+                <p class="text-lg font-medium">Aucune note</p>
+            </div>
+        </main>
+
+        <!-- Barre d'outils inférieure avec bouton d'ajout -->
+        <footer class="glass-panel absolute bottom-0 w-full flex justify-between items-center px-6 py-4 z-20" style="padding-bottom: calc(16px + var(--sab));">
+            <div class="text-ios-subtext-light dark:text-ios-subtext-dark text-xs font-medium" id="notes-count">
+                0 Note
+            </div>
+            <button onclick="App.createNewNote()" class="active-scale text-ios-blue relative group">
+                <i data-lucide="square-pen" class="w-7 h-7"></i>
+                <!-- Effet de lueur -->
+                <div class="absolute inset-0 bg-ios-blue/20 rounded-full blur-md opacity-0 group-hover:opacity-100 transition-opacity"></div>
+            </button>
+        </footer>
+    </div>
+
+    <div id="editor-view" class="view-container rounded-t-[32px] md:rounded-none">
+        
+        <!-- En-tête de l'éditeur -->
+        <header class="flex justify-between items-center px-2 pb-2 border-b border-ios-border-light dark:border-ios-border-dark z-20" style="padding-top: calc(12px + var(--sat));">
+            <button onclick="App.closeEditor()" class="active-scale text-ios-blue text-[17px] flex items-center px-2 py-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5">
+                <i data-lucide="chevron-left" class="w-7 h-7 -ml-2"></i> 
+                <span>Retour</span>
+            </button>
+            <div class="flex gap-1">
+                <button id="btn-share" class="active-scale text-ios-blue p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/5">
+                    <i data-lucide="share" class="w-5 h-5"></i>
+                </button>
+                <button onclick="App.deleteCurrentNoteFromEditor()" id="btn-delete-editor" class="active-scale text-ios-red p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/5">
+                    <i data-lucide="trash-2" class="w-5 h-5"></i>
+                </button>
+                <button onclick="App.closeEditor()" class="active-scale font-semibold text-ios-blue p-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5">
+                    OK
+                </button>
+            </div>
+        </header>
+
+        <!-- Zone de saisie principale -->
+        <div class="flex-1 flex flex-col px-6 pt-4 pb-20 overflow-y-auto" style="padding-bottom: calc(20px + var(--sab));">
+            <div class="text-center text-xs text-ios-subtext-light dark:text-ios-subtext-dark font-medium mb-4" id="editor-timestamp">
+                9 octobre 2023 à 14:30
+            </div>
+            
+            <input type="text" id="editor-title" placeholder="Titre" class="text-3xl font-bold tracking-tight mb-2 w-full font-sans">
+            
+            <textarea id="editor-body" placeholder="Commencer à écrire..." class="flex-1 w-full text-[17px] leading-[1.4] resize-none font-sans mt-2" spellcheck="false"></textarea>
+        </div>
+    </div>
+
+    <script>
+        // Initialisation des icônes SVG
+        lucide.createIcons();
+
+        // Utilitaires
+        const Utils = {
+            generateId: () => '_' + Math.random().toString(36).substr(2, 9),
+            
+            formatDateAppleStyle: (timestamp) => {
+                const date = new Date(timestamp);
+                const now = new Date();
+                const diffMs = now - date;
+                const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+                const timeOpts = { hour: '2-digit', minute: '2-digit' };
+                
+                if (diffDays === 0 && now.getDate() === date.getDate()) {
+                    return `Aujourd'hui à ${date.toLocaleTimeString('fr-FR', timeOpts)}`;
+                } else if (diffDays === 1 || (diffDays === 0 && now.getDate() !== date.getDate())) {
+                    return `Hier à ${date.toLocaleTimeString('fr-FR', timeOpts)}`;
+                } else if (diffDays < 7) {
+                    return date.toLocaleDateString('fr-FR', { weekday: 'long' }) + ` à ${date.toLocaleTimeString('fr-FR', timeOpts)}`;
+                } else {
+                    return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) + ` à ${date.toLocaleTimeString('fr-FR', timeOpts)}`;
+                }
+            },
+
+            formatShortDate: (timestamp) => {
+                const date = new Date(timestamp);
+                const now = new Date();
+                if (now.toDateString() === date.toDateString()) return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+                return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'numeric', year: '2-digit' });
+            },
+
+            debounce: (func, wait) => {
+                let timeout;
+                return function executedFunction(...args) {
+                    const later = () => { clearTimeout(timeout); func(...args); };
+                    clearTimeout(timeout);
+                    timeout = setTimeout(later, wait);
+                };
+            }
+        };
+
+        const App = {
+            state: {
+                notes: [],
+                currentNoteId: null,
+                searchQuery: ''
+            },
+
+            elements: {
+                listView: document.getElementById('list-view'),
+                editorView: document.getElementById('editor-view'),
+                notesContainer: document.getElementById('notes-container'),
+                searchInput: document.getElementById('search-input'),
+                emptyState: document.getElementById('empty-state'),
+                notesCount: document.getElementById('notes-count'),
+                
+                // Champs de l'éditeur
+                editorTitle: document.getElementById('editor-title'),
+                editorBody: document.getElementById('editor-body'),
+                editorTimestamp: document.getElementById('editor-timestamp'),
+                btnDeleteEditor: document.getElementById('btn-delete-editor')
+            },
+
+            init() {
+                this.loadFromStorage();
+                this.setupEventListeners();
+                this.render();
+
+                // Focus auto sur la recherche si sur desktop, sinon on laisse le clavier caché sur mobile
+                if(window.innerWidth > 768) this.elements.searchInput.focus();
+            },
+
+            // --- PERSISTANCE ---
+            loadFromStorage() {
+                try {
+                    const data = localStorage.getItem('ios_notes_pro_data');
+                    if (data) {
+                        this.state.notes = JSON.parse(data);
+                    } else {
+                        // Données de démo pour la première visite
+                        this.state.notes = [
+                            {
+                                id: Utils.generateId(),
+                                title: "Bienvenue sur Notes Pro 🚀",
+                                body: "Ceci est une application web qui se comporte comme une application native.\n\nFonctionnalités :\n- Balayez une note vers la gauche pour la supprimer (Swipe to delete).\n- Sauvegarde automatique locale.\n- Animations fluides basées sur la physique des ressorts.\n- Mode sombre automatique.",
+                                createdAt: Date.now(),
+                                updatedAt: Date.now()
+                            }
+                        ];
+                        this.saveToStorage();
+                    }
+                } catch (e) {
+                    console.error("Erreur de chargement", e);
+                    this.state.notes = [];
+                }
+            },
+
+            saveToStorage() {
+                localStorage.setItem('ios_notes_pro_data', JSON.stringify(this.state.notes));
+            },
+
+            // --- GESTION DES NOTES ---
+            createNewNote() {
+                const newNote = {
+                    id: Utils.generateId(),
+                    title: "",
+                    body: "",
+                    createdAt: Date.now(),
+                    updatedAt: Date.now()
+                };
+                
+                // Ne l'ajoute pas encore à la liste, attendons qu'il y ait du contenu
+                this.state.currentNoteId = newNote.id;
+                this.openEditor(newNote, true); // true = isNew
+            },
+
+            saveCurrentNote() {
+                const title = this.elements.editorTitle.value.trim();
+                const body = this.elements.editorBody.value.trim();
+                const id = this.state.currentNoteId;
+
+                // Si la note est totalement vide, on ne fait rien ou on supprime
+                if (!title && !body) {
+                    this.deleteNote(id, false); // false = ne pas re-rendre immédiatement
+                    return;
+                }
+
+                const existingIndex = this.state.notes.findIndex(n => n.id === id);
+                
+                if (existingIndex > -1) {
+                    // Mise à jour
+                    this.state.notes[existingIndex].title = title;
+                    this.state.notes[existingIndex].body = body;
+                    this.state.notes[existingIndex].updatedAt = Date.now();
+                } else {
+                    // Création réelle
+                    this.state.notes.unshift({
+                        id: id,
+                        title: title,
+                        body: body,
+                        createdAt: Date.now(),
+                        updatedAt: Date.now()
+                    });
+                }
+                
+                this.saveToStorage();
+                
+                // Met à jour la date affichée en direct
+                this.elements.editorTimestamp.textContent = "Modifié " + Utils.formatDateAppleStyle(Date.now());
+            },
+
+            deleteNote(id, renderAfter = true) {
+                this.state.notes = this.state.notes.filter(n => n.id !== id);
+                this.saveToStorage();
+                if(renderAfter) this.render();
+            },
+
+            deleteCurrentNoteFromEditor() {
+                if (confirm("Supprimer cette note ?")) {
+                    if (this.state.currentNoteId) {
+                        this.deleteNote(this.state.currentNoteId);
+                    }
+                    this.closeEditor();
+                }
+            },
+
+            // --- VUES ET ANIMATIONS ---
+            openEditor(note, isNew = false) {
+                this.state.currentNoteId = note.id;
+                
+                // Remplir les champs
+                this.elements.editorTitle.value = note.title || '';
+                this.elements.editorBody.value = note.body || '';
+                this.elements.editorTimestamp.textContent = isNew ? "Nouvelle note" : Utils.formatDateAppleStyle(note.updatedAt);
+                
+                // Gérer le bouton corbeille (caché si nouvelle note vide)
+                this.elements.btnDeleteEditor.style.display = isNew ? 'none' : 'block';
+
+                // Animations d'ouverture
+                this.elements.listView.classList.add('bg-scaled');
+                this.elements.editorView.classList.add('active');
+
+                // Focus auto (avec délai pour l'animation)
+                setTimeout(() => {
+                    if (isNew) {
+                        this.elements.editorBody.focus();
+                    }
+                }, 400); // Correspond à var(--t-normal)
+            },
+
+            closeEditor() {
+                // Forcer une dernière sauvegarde
+                this.saveCurrentNote();
+
+                // Enlever le focus pour cacher le clavier sur mobile
+                this.elements.editorTitle.blur();
+                this.elements.editorBody.blur();
+
+                // Animations de fermeture
+                this.elements.listView.classList.remove('bg-scaled');
+                this.elements.editorView.classList.remove('active');
+
+                this.state.currentNoteId = null;
+                
+                // Attendre la fin de l'animation pour re-rendre la liste
+                setTimeout(() => {
+                    this.render();
+                }, 400);
+            },
+
+            setupSwipeToDelete(containerEl, noteId) {
+                const surfaceEl = containerEl.querySelector('.note-content-surface');
+                const actionBg = containerEl.querySelector('.delete-action-bg');
+                
+                let startX = 0;
+                let currentX = 0;
+                let isDragging = false;
+                const ACTION_WIDTH = 80; // Largeur pour déclencher la suppression
+
+                const touchStart = (e) => {
+                    startX = e.touches[0].clientX;
+                    isDragging = true;
+                    surfaceEl.style.transition = 'none'; // Désactiver CSS transition pendant le drag
+                };
+
+                const touchMove = (e) => {
+                    if (!isDragging) return;
+                    
+                    currentX = e.touches[0].clientX;
+                    let diffX = currentX - startX;
+
+                    // Empêcher le scroll horizontal natif (si applicable)
+                    // Autoriser uniquement le swipe vers la gauche (valeurs négatives)
+                    if (diffX > 0) diffX = 0; // Pas de swipe vers la droite
+                    
+                    // Résistance élastique si on tire trop loin
+                    if (diffX < -ACTION_WIDTH * 1.5) {
+                         diffX = -ACTION_WIDTH * 1.5 - Math.sqrt(Math.abs(diffX + ACTION_WIDTH * 1.5));
+                    }
+
+                    surfaceEl.style.transform = `translateX(${diffX}px)`;
+                };
+
+                const touchEnd = (e) => {
+                    if (!isDragging) return;
+                    isDragging = false;
+                    
+                    let diffX = currentX - startX;
+                    
+                    // Activer la transition pour l'animation de fin (Snap back ou full swipe)
+                    surfaceEl.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1)';
+
+                    if (diffX < -ACTION_WIDTH) {
+                        // Supprimer !
+                        if (navigator.vibrate) navigator.vibrate(50); // Haptic feedback
+                        
+                        surfaceEl.style.transform = `translateX(-100%)`; // Va jusqu'au bout
+                        
+                        // Animer la hauteur du container à 0 pour le faire disparaître doucement
+                        setTimeout(() => {
+                            containerEl.style.transition = 'height 0.3s ease, padding 0.3s ease, opacity 0.3s ease';
+                            containerEl.style.height = '0px';
+                            containerEl.style.opacity = '0';
+                            containerEl.style.borderBottom = 'none';
+                            
+                            setTimeout(() => {
+                                this.deleteNote(noteId);
+                            }, 300);
+                        }, 200);
+
+                    } else {
+                        // Revenir à la position initiale
+                        surfaceEl.style.transform = `translateX(0px)`;
+                    }
+                };
+
+                // Attacher les events
+                surfaceEl.addEventListener('touchstart', touchStart, {passive: true});
+                surfaceEl.addEventListener('touchmove', touchMove, {passive: false}); // passive: false pour preventDefault potentiel, mais ici on laisse le Y naturel
+                surfaceEl.addEventListener('touchend', touchEnd);
+                
+                // Pour la souris (Debug Desktop)
+                surfaceEl.addEventListener('mousedown', (e) => {
+                    startX = e.clientX;
+                    isDragging = true;
+                    surfaceEl.style.transition = 'none';
+                });
+                window.addEventListener('mousemove', (e) => {
+                    if(!isDragging) return;
+                    currentX = e.clientX;
+                    let diffX = currentX - startX;
+                    if (diffX > 0) diffX = 0;
+                    surfaceEl.style.transform = `translateX(${diffX}px)`;
+                });
+                window.addEventListener('mouseup', (e) => {
+                    if(!isDragging) return;
+                    isDragging = false;
+                    let diffX = currentX - startX;
+                    surfaceEl.style.transition = 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1)';
+                    if (diffX < -ACTION_WIDTH) {
+                        surfaceEl.style.transform = `translateX(-100%)`;
+                        setTimeout(() => this.deleteNote(noteId), 300);
+                    } else {
+                        surfaceEl.style.transform = `translateX(0px)`;
+                    }
+                });
+            },
+
+            // --- RENDU UI ---
+            render() {
+                // Trier les notes par date de mise à jour (récent en premier)
+                let displayNotes = [...this.state.notes].sort((a, b) => b.updatedAt - a.updatedAt);
+
+                // Filtrage par recherche
+                if (this.state.searchQuery) {
+                    const q = this.state.searchQuery.toLowerCase();
+                    displayNotes = displayNotes.filter(n => 
+                        (n.title && n.title.toLowerCase().includes(q)) || 
+                        (n.body && n.body.toLowerCase().includes(q))
+                    );
+                }
+
+                this.elements.notesContainer.innerHTML = '';
+                
+                // Compteur
+                this.elements.notesCount.textContent = `${displayNotes.length} Note${displayNotes.length > 1 ? 's' : ''}`;
+
+                if (displayNotes.length === 0) {
+                    this.elements.notesContainer.style.display = 'none';
+                    this.elements.emptyState.style.display = 'flex';
+                    // Si on cherche et qu'il n'y a rien
+                    if(this.state.searchQuery) {
+                        this.elements.emptyState.querySelector('p').textContent = "Aucun résultat";
+                    } else {
+                        this.elements.emptyState.querySelector('p').textContent = "Aucune note";
+                    }
+                } else {
+                    this.elements.notesContainer.style.display = 'block';
+                    this.elements.emptyState.style.display = 'none';
+
+                    displayNotes.forEach((note, index) => {
+                        const div = document.createElement('div');
+                        div.className = 'note-item-container animate-enter';
+                        div.style.animationDelay = `${index * 0.05}s`; // Effet cascade
+                        
+                        // Traitement du corps pour l'aperçu
+                        const firstLineBody = note.body ? note.body.split('\n')[0].substring(0, 50) : 'Aucun texte supplémentaire';
+                        const displayTitle = note.title || firstLineBody || 'Nouvelle note';
+                        // Si le titre est vide, le sous-titre devient la deuxième ligne, sinon la première
+                        let displaySubtitle = note.title ? firstLineBody : (note.body ? (note.body.split('\n')[1] || '').substring(0, 50) : '');
+                        
+                        div.innerHTML = `
+                            <!-- Bouton Supprimer en arrière plan -->
+                            <div class="delete-action-bg">
+                                <i data-lucide="trash" class="w-6 h-6"></i>
+                            </div>
+                            
+                            <!-- Surface de la note (glissable) -->
+                            <div class="note-content-surface cursor-pointer">
+                                <div class="font-semibold text-lg text-ios-text-light dark:text-ios-text-dark truncate">
+                                    ${displayTitle}
+                                </div>
+                                <div class="flex items-center gap-2 text-[15px] mt-0.5">
+                                    <span class="text-ios-subtext-light dark:text-ios-subtext-dark min-w-[70px]">
+                                        ${Utils.formatShortDate(note.updatedAt)}
+                                    </span>
+                                    <span class="text-ios-subtext-light dark:text-ios-subtext-dark truncate opacity-80">
+                                        ${displaySubtitle}
+                                    </span>
+                                </div>
+                            </div>
+                        `;
+
+                        // Gestion du clic pour ouvrir
+                        const surface = div.querySelector('.note-content-surface');
+                        
+                        // Empêcher l'ouverture si on est en train de swiper
+                        let clickStartX, clickStartY;
+                        surface.addEventListener('mousedown', e => { clickStartX = e.clientX; clickStartY = e.clientY; });
+                        surface.addEventListener('mouseup', e => {
+                            if(Math.abs(e.clientX - clickStartX) < 10 && Math.abs(e.clientY - clickStartY) < 10) {
+                                this.openEditor(note);
+                            }
+                        });
+                        surface.addEventListener('touchstart', e => { clickStartX = e.touches[0].clientX; clickStartY = e.touches[0].clientY; }, {passive: true});
+                        surface.addEventListener('touchend', e => {
+                            if(e.changedTouches.length > 0) {
+                                if(Math.abs(e.changedTouches[0].clientX - clickStartX) < 10 && Math.abs(e.changedTouches[0].clientY - clickStartY) < 10) {
+                                    this.openEditor(note);
+                                }
+                            }
+                        });
+
+
+                        this.setupSwipeToDelete(div, note.id);
+                        this.elements.notesContainer.appendChild(div);
+                    });
+                }
+                
+                lucide.createIcons();
+            },
+
+            setupEventListeners() {
+                // Auto-save debounced (sauvegarde silencieuse pendant la frappe)
+                const debouncedSave = Utils.debounce(() => this.saveCurrentNote(), 500);
+                
+                this.elements.editorTitle.addEventListener('input', () => {
+                    this.elements.btnDeleteEditor.style.display = 'block'; // Fait apparaitre la corbeille si on tape
+                    debouncedSave();
+                });
+                
+                this.elements.editorBody.addEventListener('input', () => {
+                    this.elements.btnDeleteEditor.style.display = 'block';
+                    debouncedSave();
+                });
+
+                // Gestion de la recherche
+                this.elements.searchInput.addEventListener('input', (e) => {
+                    this.state.searchQuery = e.target.value;
+                    this.render();
+                });
+
+                // Ajustement dynamique de la hauteur du textarea de l'éditeur
+                // Bien que flex-1 suffise souvent, ceci assure que le scroll se fait sur le body global de l'éditeur
+                // pour un comportement natif
+                
+            }
+        };
+
+        // Lancement de l'application
+        document.addEventListener('DOMContentLoaded', () => {
+            App.init();
+        });
+
+    </script>
+</body>
+</html>
